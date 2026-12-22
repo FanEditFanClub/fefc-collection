@@ -112,8 +112,21 @@ var __spreadValues = (a, b) => {
   };
   const C = window.FEFC_CONFIG || {}, ROOT = C.ROOT_ID, FOLDER = "application/vnd.google-apps.folder", SC = "application/vnd.google-apps.shortcut", S = window.SFX;
   const $ = (s) => document.querySelector(s), P = new URLSearchParams(location.search);
+  const isTizenEnv = () => !!(document.body.classList.contains("tizen") || P.get("tizen") === "1" || /Tizen/i.test(navigator.userAgent || ""));
+  const isOldTizen = () => {
+    if (!isTizenEnv()) return false;
+    const ua = navigator.userAgent || "";
+    if (/Tizen\s*[1-5]\./i.test(ua)) return true;
+    const cm = ua.match(/Chrome\/(\d+)/i);
+    return !!(cm && +cm[1] < 80);
+  };
   const isTvEnv = () => !!(document.body.classList.contains("tv") || document.body.classList.contains("firetv") || window.FEFCNative || P.get("tv") || /Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|AFT\w|CrKey|BRAVIA|Android TV|GoogleTV|Silk|FEFCFireTV|Fire TV/i.test(navigator.userAgent));
   if (isTvEnv()) document.body.classList.add("tv");
+  if (isTizenEnv()) {
+    document.body.classList.add("tizen");
+    if (P.get("noperf") !== "1" && P.get("perf") !== "0") document.body.classList.add("perf");
+    if (!P.get("tier")) document.body.classList.add("tier-low", "tier-lite");
+  }
   if (window.FEFCNative && P.get("nointro")) {
     document.body.classList.add("firetv", "native-waiting");
   }
@@ -142,7 +155,7 @@ var __spreadValues = (a, b) => {
     } catch (e) {
     }
   };
-  if (window.__fefcPerfOn()) document.body.classList.add("perf");
+  if (window.__fefcPerfOn() || isTizenEnv() && P.get("noperf") !== "1" && P.get("perf") !== "0") document.body.classList.add("perf");
   else document.body.classList.remove("perf");
   (function applyTier() {
     try {
@@ -327,7 +340,8 @@ var __spreadValues = (a, b) => {
     const tg = $("#tagline");
     const tvl = tv && !P.get("fullintro") && !P.get("introframe") && !short;
     const isFire = /AFT\w|FEFCFireTV|Fire TV|Amazon/i.test(navigator.userAgent) || !!window.FEFCNative;
-    const vid = tvl && !P.get("novideo") && !P.get("cssintro");
+    const skipOldTizenVid = isOldTizen() && !P.get("forcevideo");
+    const vid = tvl && !P.get("novideo") && !P.get("cssintro") && !skipOldTizenVid;
     let vfb = false, vEl = null, tEnd = vid ? 26.2 : TVI.end;
     const tviLayers = () => {
       el.insertAdjacentHTML("afterbegin", '<i class="tvi-glow"></i><i class="tvi-ring"></i><i class="tvi-ring r2"></i><i class="tvi-sweep"></i><img class="tvi-logo" src="assets/fefc-logo-carson.png" alt=""><i class="tvi-flash"></i><i class="tvi-pulse" aria-hidden="true"></i>');
@@ -388,10 +402,21 @@ var __spreadValues = (a, b) => {
       [300, 1e3, 2e3, 3500].forEach((t) => setTimeout(draw, t));
       return;
     }
-    let done = false, raf = 0, ia = null;
+    let done = false, raf = 0, ia = null, vidWatch = 0, vidHard = 0;
+    const stopVidWatch = () => {
+      if (vidWatch) {
+        clearInterval(vidWatch);
+        vidWatch = 0;
+      }
+      if (vidHard) {
+        clearTimeout(vidHard);
+        vidHard = 0;
+      }
+    };
     const end = (skipped) => {
       if (done) return;
       done = true;
+      stopVidWatch();
       cancelAnimationFrame(raf);
       localStorage.fefcSeen = "1";
       sndHint(false);
@@ -431,6 +456,10 @@ var __spreadValues = (a, b) => {
     const vidFail = () => {
       if (vfb || done || !vid) return;
       vfb = true;
+      if (vidWatch) {
+        clearInterval(vidWatch);
+        vidWatch = 0;
+      }
       tEnd = TVI.end;
       try {
         vEl.pause();
@@ -466,10 +495,11 @@ var __spreadValues = (a, b) => {
     let pn = 0, dg = 0;
     const loop = (now) => {
       if (vid && !vfb && vEl && vEl.ended) return end(false);
+      const elapsed = (now - t0) / 1e3;
+      if (elapsed >= tEnd + 1.5) return end(false);
       if (tvl && ia) {
-        const r0 = (now - t0) / 1e3;
-        if (r0 > tEnd - 1) try {
-          ia.volume = Math.max(0, Math.min(1, (tEnd - r0) / 1));
+        if (elapsed > tEnd - 1) try {
+          ia.volume = Math.max(0, Math.min(1, (tEnd - elapsed) / 1));
         } catch (e) {
         }
       }
@@ -486,7 +516,7 @@ var __spreadValues = (a, b) => {
         }
       }
       pn = now;
-      const r = vid && !vfb && vEl.currentTime > 0 ? vEl.currentTime : (now - t0) / 1e3, s = short ? R.mapC(r) : R.mapF(r);
+      const r = vid && !vfb && vEl.currentTime > 0 ? vEl.currentTime : elapsed, s = short ? R.mapC(r) : R.mapF(r);
       last = r;
       R.frame(s);
       if (s >= 24.2) return end(false);
@@ -595,7 +625,52 @@ var __spreadValues = (a, b) => {
       setTimeout(() => {
         if (!done && !vfb && (!(vEl.currentTime > 0.05) || !(vEl.videoWidth > 0))) vidFail();
       }, 2500);
+      let lastCt = -1, lastFr = -1, ctStall = 0, frStall = 0, stallT = 0;
+      const getFrames = () => {
+        try {
+          if (vEl.getVideoPlaybackQuality) {
+            const q = vEl.getVideoPlaybackQuality();
+            if (q && typeof q.totalVideoFrames === "number") return q.totalVideoFrames;
+          }
+          if (typeof vEl.webkitDecodedFrameCount === "number") return vEl.webkitDecodedFrameCount;
+        } catch (e) {
+        }
+        return -1;
+      };
+      const armStall = () => {
+        if (stallT || done || vfb) return;
+        stallT = setTimeout(() => {
+          stallT = 0;
+          if (!done && !vfb && vEl && !vEl.ended && (vEl.readyState < 3 || vEl.paused)) vidFail();
+        }, 2500);
+      };
+      const clrStall = () => {
+        if (stallT) {
+          clearTimeout(stallT);
+          stallT = 0;
+        }
+      };
+      vEl.addEventListener("stalled", armStall);
+      vEl.addEventListener("waiting", armStall);
+      vEl.addEventListener("playing", clrStall);
+      vEl.addEventListener("timeupdate", clrStall);
+      vidWatch = setInterval(() => {
+        if (done || vfb || !vEl) return stopVidWatch();
+        const ct = vEl.currentTime || 0;
+        if (ct > 0.05 && lastCt >= 0 && Math.abs(ct - lastCt) < 0.02) {
+          if (++ctStall >= 3) return vidFail();
+        } else ctStall = 0;
+        lastCt = ct;
+        const fr2 = getFrames();
+        if (fr2 >= 0 && ct > 0.5) {
+          if (lastFr >= 0 && fr2 === lastFr) {
+            if (++frStall >= 3) return vidFail();
+          } else frStall = 0;
+          lastFr = fr2;
+        }
+      }, 1e3);
     }
+    vidHard = setTimeout(() => end(false), Math.ceil((tEnd + 3) * 1e3));
     R.frame(0);
     raf = requestAnimationFrame(loop);
     let skipArmed = false;
@@ -1437,7 +1512,7 @@ var __spreadValues = (a, b) => {
       if (window.FEFCNative) paintReady();
     }
     clearInterval(mosaicTimer);
-    mosaicTimer = setInterval(() => {
+    if (!document.body.classList.contains("tizen")) mosaicTimer = setInterval(() => {
       if ($("#home").hidden || document.hidden) return;
       if (tv && document.body.classList.contains("genres-mode")) return;
       if (document.body.classList.contains("shufpick-open") || document.body.classList.contains("tvmenu-open")) return;
@@ -1906,6 +1981,10 @@ var __spreadValues = (a, b) => {
     }
     const hm = $("#hmute");
     if (hm) hm.setAttribute("aria-pressed", S.muted ? "true" : "false");
+    try {
+      if (typeof syncTvBarSound === "function") syncTvBarSound();
+    } catch (e) {
+    }
   }
   let lastFocus = null;
   document.addEventListener("focusin", (e) => {
@@ -4867,14 +4946,18 @@ var __spreadValues = (a, b) => {
   }));
   setTimeout(sm2, 0);
   function focSel() {
-    const base = ".priv-req,.priv-back,.sortpill,.bigplay,#details .ol-tile,#details .epbtn:not([disabled]),#rfclose,#rfdoc,.hb,.hint-btn,#brand,.mi,#ml-update,.ml-btn,.ml-hist-tog,#q,.ol-tile,#details .pill:not(.lab),#details a,#details .tv-scroll,#ml-sync .mi,.sync-go,#player .pill:not([hidden]),#ptap";
-    return isTvEnv() || document.body.classList.contains("tv") || document.body.classList.contains("firetv") || !!window.FEFCNative ? base : base + ",.tk-i:not(.tk-dup)";
+    const tv = isTvEnv() || document.body.classList.contains("tv") || document.body.classList.contains("firetv") || !!window.FEFCNative;
+    const base = ".priv-req,.priv-back,.sortpill,.bigplay,#details .ol-tile,#details .epbtn:not([disabled]),#rfclose,#rfdoc,.hb," + (tv ? "#tvbar .tvb,#tvsettings .tvs-btn" : ".hint-btn") + ",#brand,.mi,#ml-update,.ml-btn,.ml-hist-tog,#q,.ol-tile,#details .pill:not(.lab),#details a,#details .tv-scroll,#ml-sync .mi,.sync-go,#player .pill:not([hidden]),#ptap";
+    return tv ? base : base + ",.tk-i:not(.tk-dup)";
   }
   function visible(el) {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+    if (!el || el.hidden || el.offsetWidth <= 0 || el.offsetHeight <= 0) return false;
+    if (document.body.classList.contains("tizen")) return true;
+    return getComputedStyle(el).visibility !== "hidden";
   }
   function layer() {
+    const tvs = $("#tvsettings");
+    if (tvs && !tvs.hidden) return tvs;
     if (!$("#rfpanel").hidden) return $("#rfpanel");
     if (!$("#player").hidden) return $("#player");
     if (!$("#details").hidden) return $("#details");
@@ -4957,15 +5040,19 @@ var __spreadValues = (a, b) => {
     const m = e.closest && e.closest("#main");
     if (m && m.scrollHeight > m.clientHeight) {
       tvReveal(m, e);
+      if (!document.body.classList.contains("tv")) {
+        try {
+          e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
+        } catch (_) {
+        }
+      }
+      return;
+    }
+    if (!document.body.classList.contains("tv")) {
       try {
         e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
       } catch (_) {
       }
-      return;
-    }
-    try {
-      e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
-    } catch (_) {
     }
   }
   let gbT = 0;
@@ -4995,6 +5082,10 @@ var __spreadValues = (a, b) => {
         window.__fefcCloseSync();
         return true;
       }
+    } catch (e) {
+    }
+    try {
+      if (closeTvSettings && closeTvSettings()) return true;
     } catch (e) {
     }
     try {
@@ -5032,6 +5123,10 @@ var __spreadValues = (a, b) => {
     try {
       pulseHint("back");
     } catch (e) {
+    }
+    if (closeTvSettings()) {
+      S.back();
+      return;
     }
     if (closeTvMenu()) {
       S.back();
@@ -6178,6 +6273,149 @@ var __spreadValues = (a, b) => {
     if (search) search.innerHTML = ico(SE, "Search");
     if (mute) mute.innerHTML = ico(S.muted ? SX : SK, (S.muted ? "Sound off" : "Sound on") + " \u2014 tap to toggle");
   }
+  const TVB_IC = {
+    home: '<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M12 3L3 10.6h2.4V20h5.2v-5.6h2.8V20h5.2v-9.4H21L12 3z"/></svg>',
+    search: '<svg viewBox="0 0 24 24" focusable="false"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M15.4 15.4L20.5 20.5"/></svg>',
+    sound: '<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 00-1.3-3.15l1.4-1.4A6.4 6.4 0 0118.5 12a6.4 6.4 0 01-1.9 4.55l-1.4-1.4A4.5 4.5 0 0016.5 12zM14 3.23v2.06a8.9 8.9 0 010 13.42v2.06c3.84-1.1 6.5-4.7 6.5-8.77s-2.66-7.67-6.5-8.77z"/></svg>',
+    mute: '<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M16.5 12a4.5 4.5 0 00-1.3-3.15l1.4-1.4A6.4 6.4 0 0118.5 12a6.4 6.4 0 01-1.9 4.55l-1.4-1.4A4.5 4.5 0 0016.5 12zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.9 8.9 0 003.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>',
+    settings: '<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.6-.22l-2.39.96a7.1 7.1 0 00-1.63-.94l-.36-2.54a.5.5 0 00-.5-.42h-3.84a.5.5 0 00-.49.42l-.36 2.54c-.58.23-1.12.54-1.63.94l-2.39-.96a.5.5 0 00-.6.22L2.71 8.84a.5.5 0 00.12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32a.5.5 0 00.6.22l2.39-.96c.5.4 1.05.72 1.63.94l.36 2.54a.5.5 0 00.49.42h3.84a.5.5 0 00.5-.42l.36-2.54c.58-.23 1.13-.54 1.63-.94l2.39.96a.5.5 0 00.6-.22l1.92-3.32a.5.5 0 00-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z"/></svg>',
+    uptodate: '<svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M8 12.4l2.7 2.8 5.5-5.8"/></svg>',
+    update: '<svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 7.5v7.5m0 0l-3.2-3.2M12 15l3.2-3.2"/></svg>'
+  };
+  let _tvSettingsPrev = null, _tvReleaseInfo = null;
+  function syncTvBarSound() {
+    const btn = document.querySelector("#tvbar .tvb-mute");
+    if (!btn) return;
+    const ic = btn.querySelector(".tvb-ic"), lb = btn.querySelector(".tvb-lab");
+    if (ic) ic.innerHTML = S.muted ? TVB_IC.mute : TVB_IC.sound;
+    if (lb) lb.textContent = S.muted ? "SOUND OFF" : "SOUND ON";
+    btn.setAttribute("aria-pressed", S.muted ? "true" : "false");
+  }
+  function paintTvBarUpdate(info) {
+    const btn = document.querySelector("#tvbar .tvb-update");
+    if (!btn) return;
+    const ic = btn.querySelector(".tvb-ic"), lb = btn.querySelector(".tvb-lab");
+    if (info && info.version) {
+      if (ic) ic.innerHTML = TVB_IC.uptodate;
+      if (lb) lb.textContent = String(info.version).toUpperCase();
+    } else {
+      if (ic) ic.innerHTML = TVB_IC.uptodate;
+      if (lb) lb.textContent = "UP TO DATE";
+    }
+  }
+  function initTvBar() {
+    const bar = $("#tvbar");
+    if (!bar || !document.body.classList.contains("tv")) return;
+    bar.hidden = false;
+    const setIc = (sel, svg) => {
+      const el = bar.querySelector(sel + " .tvb-ic");
+      if (el) el.innerHTML = svg;
+    };
+    setIc(".tvb-home", TVB_IC.home);
+    setIc(".tvb-search", TVB_IC.search);
+    setIc(".tvb-settings", TVB_IC.settings);
+    setIc(".tvb-update", TVB_IC.uptodate);
+    syncTvBarSound();
+    const hi = $("#hints");
+    if (hi && !hi.dataset.tvLegend) {
+      hi.dataset.tvLegend = "1";
+      hi.innerHTML = '<span class="tvl-i"><b>[ OK ]</b> Select</span><span class="tvl-i"><b>[ BACK ]</b> Return</span><span class="tvl-i"><b>[ MENU ]</b> Options</span>';
+    }
+    afterIntro(() => {
+      fetch("https://fefc-collection.pages.dev/kodi-app/version.json", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((j) => {
+        if (j) {
+          _tvReleaseInfo = j;
+          paintTvBarUpdate(j);
+        }
+      }).catch(() => {
+      });
+    });
+  }
+  function closeTvSettings() {
+    const el = $("#tvsettings");
+    if (!el || el.hidden) return false;
+    el.hidden = true;
+    el.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("tvsettings-open");
+    const p = _tvSettingsPrev;
+    _tvSettingsPrev = null;
+    if (p && document.contains(p)) try {
+      p.focus({ preventScroll: true });
+    } catch (e) {
+      p.focus();
+    }
+    return true;
+  }
+  function openTvSettings(mode) {
+    let el = $("#tvsettings");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "tvsettings";
+      el.setAttribute("role", "dialog");
+      el.setAttribute("aria-label", "FEFC Settings");
+      el.innerHTML = '<div class="tvs-card"><h2 id="tvs-title">FEFC Settings</h2><p id="tvs-desc"></p><div class="tvs-list"><button type="button" class="tvs-btn" data-tvs="sound"></button><button type="button" class="tvs-btn" data-tvs="sync">Sync My List</button><button type="button" class="tvs-btn" data-tvs="update">Check for Updates</button><button type="button" class="tvs-btn" data-tvs="close">Close</button></div></div>';
+      document.body.appendChild(el);
+      el.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-tvs]");
+        if (!b) {
+          if (e.target === el) closeTvSettings();
+          return;
+        }
+        const a = b.dataset.tvs;
+        S.click && S.click();
+        if (a === "sound") {
+          doMute();
+          paintTvSettings(mode);
+        } else if (a === "sync") {
+          closeTvSettings();
+          if (window.FEFC && window.FEFC.openSync) window.FEFC.openSync();
+          else go("#/mylist");
+        } else if (a === "update") {
+          paintTvSettings("update");
+        } else closeTvSettings();
+      });
+    }
+    _tvSettingsPrev = document.activeElement;
+    paintTvSettings(mode);
+    el.hidden = false;
+    el.setAttribute("aria-hidden", "false");
+    document.body.classList.add("tvsettings-open");
+    const first = el.querySelector(mode === "update" ? '[data-tvs="close"]' : '[data-tvs="sound"]');
+    if (first) try {
+      first.focus({ preventScroll: true });
+    } catch (e) {
+      first.focus();
+    }
+  }
+  function paintTvSettings(mode) {
+    const el = $("#tvsettings");
+    if (!el) return;
+    const ver = _tvReleaseInfo && _tvReleaseInfo.version ? _tvReleaseInfo.version + (_tvReleaseInfo.build != null ? " (build " + _tvReleaseInfo.build + ")" : "") : $("#home-ver") && $("#home-ver").textContent || "FEFC Collection";
+    const title = el.querySelector("#tvs-title"), desc = el.querySelector("#tvs-desc"), sb = el.querySelector('[data-tvs="sound"]');
+    if (title) title.textContent = mode === "update" ? "FEFC Updates & Version" : "FEFC Settings";
+    if (desc) desc.textContent = mode === "update" ? "Latest release: " + ver + ". Web UI updates automatically. For Samsung TV shell updates, download FEFC.wgt at collection.faneditfanclub.com/samsung." : "Version: " + ver + (isTizenEnv() ? " \xB7 Samsung Tizen TV" : " \xB7 TV Mode");
+    if (sb) sb.textContent = "Sound: " + (S.muted ? "Off (Select to turn on)" : "On (Select to mute)");
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-tvbar]");
+    if (!b) return;
+    const a = b.dataset.tvbar;
+    if (a === "home") {
+      S.click && S.click();
+      go("#/");
+    } else if (a === "search") {
+      doSearch();
+    } else if (a === "mute") {
+      doMute();
+    } else if (a === "settings") {
+      S.click && S.click();
+      openTvSettings("settings");
+    } else if (a === "update") {
+      S.click && S.click();
+      openTvSettings("update");
+    }
+  });
+  initTvBar();
   if (document.body.classList.contains("tv") && (/AFT\w|FEFCFireTV|Fire TV/i.test(navigator.userAgent) || window.FEFCNative)) {
     document.body.classList.add("firetv");
     const BK = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M15.2 7.2h-3.4c-3.1 0-5.6 2.4-5.6 5.4s2.5 5.4 5.6 5.4h6.2"/><path fill="currentColor" d="M15.05 4.55L11.2 7.35l3.85 2.8V4.55z"/></svg>', MN = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3 6h18v2.2H3V6zm0 4.9h18v2.2H3v-2.2zM3 15.8h18V18H3z"/></svg>', SEL = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.85"/><circle cx="12" cy="12" r="4.35" fill="currentColor"/></svg>', HM = '<img class="g-ftv-logo" src="assets/fefc-logo-carson.png" alt="" width="24" height="24" decoding="async">';

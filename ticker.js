@@ -213,7 +213,7 @@
       });
     }, 10 * 6e4);
     addEventListener("resize", measure);
-    raf = requestAnimationFrame(step);
+    if (!useCssTicker()) raf = requestAnimationFrame(step);
   }
   function sync() {
     var det = $("#details"), pl = $("#player"), rf = $("#rfpanel");

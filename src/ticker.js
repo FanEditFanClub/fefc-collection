@@ -32,7 +32,7 @@ function mount(){if(bar)return;var home=$('#home');if(!home)return;bar=document.
  bar.addEventListener('keydown',function(e){if(tvMode())return;var a=e.target;if(e.keyCode===13&&a&&a.classList&&a.classList.contains('tk-i')){e.preventDefault();e.stopPropagation();a.click()}},true);
  track.innerHTML=html(CTA,0);bar.classList.add('ready');
  load().then(render);setInterval(function(){if(bar.classList.contains('on')&&!document.hidden&&!bar.contains(document.activeElement))load().then(function(it){if(it&&it.length>CTA.length-1)render(it)})},10*6e4);
- addEventListener('resize',measure);raf=requestAnimationFrame(step)}
+ addEventListener('resize',measure);if(!useCssTicker())raf=requestAnimationFrame(step)}
 function sync(){var det=$('#details'),pl=$('#player'),rf=$('#rfpanel');
  /* All screens except video details; also hide over the player and Read First overlay. */
  var on=!(!document.body.classList.contains('intro-done'));

@@ -8,6 +8,7 @@ const atHome = () => {
   return h && !h.hidden && !document.hidden && !b.contains("cintro") && !b.contains("native-waiting");
 };
 const tv = () => document.body.classList.contains("tv");
+const tizen = () => document.body.classList.contains("tizen") || /[?&]tizen=1(?:&|$)/.test(location.search) || /Tizen/i.test(navigator.userAgent || "");
 const fire = () => !!(window.FEFCNative || document.body.classList.contains("firetv"));
 const perf = () => document.body.classList.contains("perf");
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
@@ -41,7 +42,7 @@ function tierInfo() {
   return null;
 }
 const decoders = () => {
-  if (atlasOn) return 0;
+  if (atlasOn || tizen()) return 0;
   const t = tierInfo();
   if (t && t.videoTiles > 0) {
     let n = +t.videoTiles;
@@ -105,6 +106,7 @@ function stopAtlas() {
   }
 }
 function wantAtlas() {
+  if (tizen()) return false;
   try {
     const ua = navigator.userAgent || "";
     if (window.FEFCNative || document.body.classList.contains("firetv") || document.body.classList.contains("tv") || /Silk|AFT\w|Fire TV|Android TV|GoogleTV|FEFCFireTV/i.test(ua)) return true;

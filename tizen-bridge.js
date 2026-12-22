@@ -66,12 +66,16 @@
     }
   }
 
+  var readyTimer = 0;
   function pokeReady() {
     var b = document.body;
     if (!b) return;
-    if (b.classList.contains('intro-done') || b.classList.contains('no-intro')) post({ type: 'fefc-tizen-ready' });
+    if (b.classList.contains('intro-done') || b.classList.contains('no-intro')) {
+      post({ type: 'fefc-tizen-ready' });
+      if (readyTimer) { clearInterval(readyTimer); readyTimer = 0; }
+    }
   }
 
-  setInterval(tick, 400);
-  setInterval(pokeReady, 500);
+  setInterval(tick, 600);
+  readyTimer = setInterval(pokeReady, 500);
 })();

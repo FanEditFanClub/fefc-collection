@@ -437,6 +437,9 @@ jobs:
           # onto the new file, then the Mac entry is replaced with this build's images (or removed).
           SHA="$SHA" SIZE="$SIZE" SHA2="$SHA2" SIZE2="$SIZE2" python3 tools/fefc_release_manifest.py write-android --out version.json
           python3 tools/fefc_release_manifest.py attach-macos --manifest version.json --dir dist --build "$NEXT_BUILD" --version "$APP_VERSION" --kodi "$KODI_VER" --ok "$MAC_OK"
+          python3 -m pip install --quiet pillow
+          python3 tools/build_tizen_wgt.py --out dist/FEFC.wgt --build "$NEXT_BUILD"
+          python3 tools/fefc_release_manifest.py attach-tizen --manifest version.json --wgt dist/FEFC.wgt
           cat version.json | head -c 2000; echo
       - name: Build the Kodi add-on repository from this checkout
         run: |
@@ -458,6 +461,7 @@ jobs:
           put() { npx wrangler r2 object put "fan-edit-media/$1" --file="$2" --content-type="$3" --remote; }
           put kodi/FEFC-Kodi.apk FEFC-Kodi.apk application/vnd.android.package-archive
           put kodi/FEFC.apk FEFC.apk application/vnd.android.package-archive
+          put kodi/FEFC.wgt dist/FEFC.wgt application/widget
           if [ "$MAC_OK" = "true" ]; then
             put kodi/FEFC-Mac.dmg dist/FEFC-Mac.dmg application/x-apple-diskimage
             put kodi/FEFC-Mac-Intel.dmg dist/FEFC-Mac-Intel.dmg application/x-apple-diskimage

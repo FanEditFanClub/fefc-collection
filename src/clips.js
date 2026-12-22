@@ -13,6 +13,7 @@ let atlasRetries=0,atlasV=null,atlasOn=false,atlasTried=false,atlasGen=0,atlasSt
 const home=()=>document.getElementById('home');
 const atHome=()=>{const h=home(),b=document.body.classList;return h&&!h.hidden&&!document.hidden&&!b.contains('cintro')&&!b.contains('native-waiting')};
 const tv=()=>document.body.classList.contains('tv');
+const tizen=()=>document.body.classList.contains('tizen')||/[?&]tizen=1(?:&|$)/.test(location.search)||/Tizen/i.test(navigator.userAgent||'');
 const fire=()=>!!(window.FEFCNative||document.body.classList.contains('firetv'));
 const perf=()=>document.body.classList.contains('perf');
 const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
@@ -30,7 +31,7 @@ function tierInfo(){
   return null}
 /* Cap leftover per-tile videos. Atlas path uses 0 tile decoders. */
 const decoders=()=>{
-  if(atlasOn)return 0;
+  if(atlasOn||tizen())return 0;
   const t=tierInfo();
   if(t&&t.videoTiles>0){
     let n=+t.videoTiles;
@@ -64,6 +65,7 @@ function stopAtlas(){
     atlasV=null}}
 
 function wantAtlas(){
+  if(tizen())return false;
   /* OnLive Arena model on web + TV: one pre-composited stream.
      TV is detected from the UA as well as body class, because this file runs before app.js adds .tv.
      Skip reduced-motion on desktop web only — Fire TV often reports reduce and must still play the atlas. */

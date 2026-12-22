@@ -24,15 +24,18 @@ function thumbSz(){const low=document.body.classList.contains('tier-low')||docum
 const tmo=(u,ms,tries)=>{tries=tries==null?2:tries;let attempt=0;const go=()=>_fetchOnce(u,ms).catch(e=>{attempt++;if(attempt>tries)throw e;const wait=Math.min(4000,250*Math.pow(2,attempt-1));return new Promise(r=>setTimeout(r,wait)).then(go)});return go()};
 const C=window.FEFC_CONFIG||{},ROOT=C.ROOT_ID,FOLDER='application/vnd.google-apps.folder',SC='application/vnd.google-apps.shortcut',S=window.SFX;
 const $=s=>document.querySelector(s),P=new URLSearchParams(location.search);
+const isTizenEnv=()=>!!(document.body.classList.contains('tizen')||P.get('tizen')==='1'||/Tizen/i.test(navigator.userAgent||''));
+const isOldTizen=()=>{if(!isTizenEnv())return false;const ua=navigator.userAgent||'';if(/Tizen\s*[1-5]\./i.test(ua))return true;const cm=ua.match(/Chrome\/(\d+)/i);return !!(cm&&+cm[1]<80)};
 const isTvEnv=()=>!!(document.body.classList.contains('tv')||document.body.classList.contains('firetv')||window.FEFCNative||P.get('tv')||/Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|AFT\w|CrKey|BRAVIA|Android TV|GoogleTV|Silk|FEFCFireTV|Fire TV/i.test(navigator.userAgent));
 if(isTvEnv())document.body.classList.add('tv');
+if(isTizenEnv()){document.body.classList.add('tizen');if(P.get('noperf')!=='1'&&P.get('perf')!=='0')document.body.classList.add('perf');if(!P.get('tier'))document.body.classList.add('tier-low','tier-lite');}
 /* Fire TV native Media3 intro: keep Home fully painted underneath but invisible until first paint is ready + ExoPlayer released. */
 if(window.FEFCNative&&P.get('nointro')){document.body.classList.add('firetv','native-waiting');}
 /* 0.8.17: Performance mode menu removed. Auto device-tier (LOW/MID/HIGH) owns cost. Debug: ?perf=1 forces body.perf; ?noperf=1 / ?perf=0 forces off. Clear+ignore stale localStorage.fefcPerf so users aren't stuck degraded. */
 try{localStorage.removeItem('fefcPerf')}catch(e){}
 window.__fefcPerfOn=function(){try{if(P.get('noperf')==='1'||P.get('perf')==='0')return false;if(P.get('perf')==='1')return true}catch(e){}return false};
 window.__fefcApplyPerf=function(on){const b=document.body.classList;if(on)b.add('perf');else b.remove('perf');try{localStorage.removeItem('fefcPerf')}catch(e){}try{window.dispatchEvent(new CustomEvent('fefc-perf',{detail:{on:!!on}}))}catch(e){}};
-if(window.__fefcPerfOn())document.body.classList.add('perf');
+if(window.__fefcPerfOn()||(isTizenEnv()&&P.get('noperf')!=='1'&&P.get('perf')!=='0'))document.body.classList.add('perf');
 else document.body.classList.remove('perf');
 /* 0.8.13 device tier from native (LOW/MID/HIGH). ?tier= overrides for profile tests. */
 (function applyTier(){try{
@@ -100,7 +103,8 @@ function intro(){requestAnimationFrame(placeHeader);const wmi=document.getElemen
  const tvl=tv&&!P.get('fullintro')&&!P.get('introframe')&&!short;
  /* TV intro 0.8.6: assets/intro-tv.mp4 = H.264 Constrained Baseline 720p24 ~1.2Mbps (Fire-safe). Fire tries muted-then-unmute native video; on fail falls back to CSS layers that keep animating until hand-off (no logo freeze). ?novideo=1 / ?cssintro=1 force CSS. */
  const isFire=/AFT\w|FEFCFireTV|Fire TV|Amazon/i.test(navigator.userAgent)||!!window.FEFCNative;
- const vid=tvl&&!P.get('novideo')&&!P.get('cssintro');let vfb=false,vEl=null,tEnd=vid?26.2:TVI.end;
+ const skipOldTizenVid=isOldTizen()&&!P.get('forcevideo');
+ const vid=tvl&&!P.get('novideo')&&!P.get('cssintro')&&!skipOldTizenVid;let vfb=false,vEl=null,tEnd=vid?26.2:TVI.end;
  const tviLayers=()=>{el.insertAdjacentHTML('afterbegin','<i class="tvi-glow"></i><i class="tvi-ring"></i><i class="tvi-ring r2"></i><i class="tvi-sweep"></i><img class="tvi-logo" src="assets/fefc-logo-carson.png" alt=""><i class="tvi-flash"></i><i class="tvi-pulse" aria-hidden="true"></i>');el.classList.add('tvi-live')};/* tagline waits for end() — do not tg-run mid-intro */
  if(tvl){document.body.classList.add('tvintro');el.classList.add('tvi');if(tg){tg.style.visibility='hidden';tg.style.opacity='0'}
   if(vid){vEl=document.createElement('video');vEl.className='tvi-video';vEl.src='assets/intro-tv.mp4?v=6';vEl.setAttribute('playsinline','');vEl.setAttribute('webkit-playsinline','');vEl.playsInline=true;vEl.setAttribute('muted','');vEl.muted=true;vEl.autoplay=true;vEl.preload='auto';vEl.disablePictureInPicture=true;el.prepend(vEl);vEl.addEventListener('error',()=>vidFail());vEl.addEventListener('ended',()=>end(false));vEl.addEventListener('playing',()=>{t0=performance.now();if(!(vEl.videoWidth>0))vidFail();else{try{if(!S.muted)vEl.muted=false}catch(e){}}},{once:true})}
@@ -112,11 +116,11 @@ function intro(){requestAnimationFrame(placeHeader);const wmi=document.getElemen
  if(!tvl)fetch('data/mosaic.json').then(r=>r.json()).then(m=>R.setTiles(m.map(x=>x.target||x.id))).catch(()=>{});/* thumbs may arrive pre-planet; intro.js quiet() blocks atlas rebuilds through the globe */
  try{S.loadIntro()}catch(e){}
  const fr=P.get('introframe');if(fr!==null){document.body.classList.add('frozen');el.querySelector('.ihint').hidden=true;const draw=()=>R.frame(+fr);draw();[300,1000,2000,3500].forEach(t=>setTimeout(draw,t));return}
- let done=false,raf=0,ia=null;const end=skipped=>{if(done)return;done=true;cancelAnimationFrame(raf);localStorage.fefcSeen='1';sndHint(false);if(skipped||tvl){S.introStop();if(ia){try{ia.pause()}catch(e){}}if(vEl){try{vEl.pause()}catch(e){}}}
+ let done=false,raf=0,ia=null,vidWatch=0,vidHard=0;const stopVidWatch=()=>{if(vidWatch){clearInterval(vidWatch);vidWatch=0}if(vidHard){clearTimeout(vidHard);vidHard=0}};const end=skipped=>{if(done)return;done=true;stopVidWatch();cancelAnimationFrame(raf);localStorage.fefcSeen='1';sndHint(false);if(skipped||tvl){S.introStop();if(ia){try{ia.pause()}catch(e){}}if(vEl){try{vEl.pause()}catch(e){}}}
   tg.style.opacity='';tg.style.clipPath='';tg.style.visibility='';document.body.classList.add('tg-run');document.body.classList.remove('cintro','tvintro');el.classList.add('done');document.body.classList.add('intro-done');window.__ie=Date.now();IQ.splice(0).forEach(f=>setTimeout(f,0));$('#home').classList.add('enter');setTimeout(()=>{S.ambience($('#player').hidden&&$('#details').hidden);el.remove()},skipped?600:1870)};
  let t0=performance.now(),last=0;const hint=el.querySelector('.ihint');let sndOn=vid?'vid':false;
- const vidFail=()=>{if(vfb||done||!vid)return;vfb=true;tEnd=TVI.end;try{vEl.pause();vEl.remove()}catch(e){}sndOn=false;t0=performance.now();tviLayers();let s2='suspended';try{S.unlock();s2=S.state()}catch(e){}if(s2==='running'){sndOn='ctx';try{S.introSeq(false,0,()=>(performance.now()-t0)/1000)}catch(e){}}else{tryEl().then(ok=>{if(!ok&&!sndOn&&!done)sndHint(true)});const tick=setInterval(()=>{if(sndOn||done)return clearInterval(tick);go()},250)}};
- const fd=[];let pn=0,dg=0;const loop=now=>{if(vid&&!vfb&&vEl&&vEl.ended)return end(false);if(tvl&&ia){const r0=(now-t0)/1000;if(r0>tEnd-1)try{ia.volume=Math.max(0,Math.min(1,(tEnd-r0)/1))}catch(e){}}if(pn&&dg<3){fd.push(now-pn);if(fd.length>12)fd.shift();if(fd.length>=3){const m=fd.slice().sort((a,b)=>a-b)[fd.length>>1];if(m>26&&R.degrade){fd.length=0;dg++;if(R.degrade())document.body.classList.add('lite')}}}pn=now;const r=vid&&!vfb&&vEl.currentTime>0?vEl.currentTime:(now-t0)/1000,s=short?R.mapC(r):R.mapF(r);last=r;R.frame(s);if(s>=24.2)return end(false);raf=requestAnimationFrame(loop)};
+ const vidFail=()=>{if(vfb||done||!vid)return;vfb=true;if(vidWatch){clearInterval(vidWatch);vidWatch=0}tEnd=TVI.end;try{vEl.pause();vEl.remove()}catch(e){}sndOn=false;t0=performance.now();tviLayers();let s2='suspended';try{S.unlock();s2=S.state()}catch(e){}if(s2==='running'){sndOn='ctx';try{S.introSeq(false,0,()=>(performance.now()-t0)/1000)}catch(e){}}else{tryEl().then(ok=>{if(!ok&&!sndOn&&!done)sndHint(true)});const tick=setInterval(()=>{if(sndOn||done)return clearInterval(tick);go()},250)}};
+ const fd=[];let pn=0,dg=0;const loop=now=>{if(vid&&!vfb&&vEl&&vEl.ended)return end(false);const elapsed=(now-t0)/1000;if(elapsed>=tEnd+1.5)return end(false);if(tvl&&ia){if(elapsed>tEnd-1)try{ia.volume=Math.max(0,Math.min(1,(tEnd-elapsed)/1))}catch(e){}}if(pn&&dg<3){fd.push(now-pn);if(fd.length>12)fd.shift();if(fd.length>=3){const m=fd.slice().sort((a,b)=>a-b)[fd.length>>1];if(m>26&&R.degrade){fd.length=0;dg++;if(R.degrade())document.body.classList.add('lite')}}}pn=now;const r=vid&&!vfb&&vEl.currentTime>0?vEl.currentTime:elapsed,s=short?R.mapC(r):R.mapF(r);last=r;R.frame(s);if(s>=24.2)return end(false);raf=requestAnimationFrame(loop)};
  const off=()=>(performance.now()-t0)/1000;
  const hEl=document.createElement('div');hEl.className='isnd';hEl.textContent='Click or press any key for sound';el.appendChild(hEl);
  function sndHint(on){hEl.classList.toggle('on',!!on)}
@@ -128,7 +132,15 @@ function intro(){requestAnimationFrame(placeHeader);const wmi=document.getElemen
  const go=()=>{if(sndOn||done)return;let s2='suspended';try{S.unlock();s2=S.state()}catch(e){}if(s2==='running'){if(ia&&!ia.paused)return;sndOn='ctx';sndHint(false);try{S.introSeq(short,Math.max(0,(performance.now()-t0)/1000-.05),()=>(performance.now()-t0)/1000)}catch(e){}}};
  if(vid){/* sound comes from the video's own track */}else if(st==='running'){sndOn='ctx';try{S.introSeq(short,0,()=>(performance.now()-t0)/1000)}catch(e){}}
  else{tryEl().then(ok=>{if(!ok&&!sndOn&&!done&&!short)sndHint(true)});const tick=setInterval(()=>{if(sndOn||done)return clearInterval(tick);go()},250);['pointerdown','touchstart','keydown','click'].forEach(ev=>addEventListener(ev,go,{capture:true,passive:true}))}
- if(vid){let m=false;try{m=!!S.muted}catch(e){}vEl.muted=m;const pp=vEl.play();const mp=()=>{vEl.muted=true;const p2=vEl.play();if(p2&&p2.catch)p2.catch(()=>vidFail())};if(pp&&pp.catch)pp.catch(mp);setTimeout(()=>{if(!done&&!vfb&&(!(vEl.currentTime>0.05)||!(vEl.videoWidth>0)))vidFail()},2500)}
+ if(vid){let m=false;try{m=!!S.muted}catch(e){}vEl.muted=m;const pp=vEl.play();const mp=()=>{vEl.muted=true;const p2=vEl.play();if(p2&&p2.catch)p2.catch(()=>vidFail())};if(pp&&pp.catch)pp.catch(mp);setTimeout(()=>{if(!done&&!vfb&&(!(vEl.currentTime>0.05)||!(vEl.videoWidth>0)))vidFail()},2500);
+  /* Mid-playback stall / frozen-video-frame watchdog (e.g. Tizen Chromium decoder freeze while audio continues) */
+  let lastCt=-1,lastFr=-1,ctStall=0,frStall=0,stallT=0;
+  const getFrames=()=>{try{if(vEl.getVideoPlaybackQuality){const q=vEl.getVideoPlaybackQuality();if(q&&typeof q.totalVideoFrames==='number')return q.totalVideoFrames}if(typeof vEl.webkitDecodedFrameCount==='number')return vEl.webkitDecodedFrameCount}catch(e){}return -1};
+  const armStall=()=>{if(stallT||done||vfb)return;stallT=setTimeout(()=>{stallT=0;if(!done&&!vfb&&vEl&&!vEl.ended&&(vEl.readyState<3||vEl.paused))vidFail()},2500)};
+  const clrStall=()=>{if(stallT){clearTimeout(stallT);stallT=0}};
+  vEl.addEventListener('stalled',armStall);vEl.addEventListener('waiting',armStall);vEl.addEventListener('playing',clrStall);vEl.addEventListener('timeupdate',clrStall);
+  vidWatch=setInterval(()=>{if(done||vfb||!vEl)return stopVidWatch();const ct=vEl.currentTime||0;if(ct>0.05&&lastCt>=0&&Math.abs(ct-lastCt)<0.02){if(++ctStall>=3)return vidFail()}else ctStall=0;lastCt=ct;const fr=getFrames();if(fr>=0&&ct>0.5){if(lastFr>=0&&fr===lastFr){if(++frStall>=3)return vidFail()}else frStall=0;lastFr=fr}},1000)}
+ vidHard=setTimeout(()=>end(false),Math.ceil((tEnd+3)*1000));
  R.frame(0);raf=requestAnimationFrame(loop);
  /* Skip arming: with video, sndOn starts as 'vid' so the old sndOn?250 path armed skip in 250ms —
     Fire TV D-pad/OK then cut the intro short (owner: "intro doesn't play in full"). Arm skip only after a real grace. */
@@ -347,7 +359,7 @@ function mosaic(){const M=$('#mosaic');const tv=document.body.classList.contains
  if(fire){cells.forEach((c,i)=>setTimeout(()=>{set(c,true);if(i===Math.min(5,cells.length-1))paintReady()},i*45));if(!cells.length)paintReady()}
  else{cells.forEach(c=>set(c,true));if(window.FEFCNative)paintReady()}
  clearInterval(mosaicTimer);
- mosaicTimer=setInterval(()=>{if($('#home').hidden||document.hidden)return;if(tv&&document.body.classList.contains('genres-mode'))return;if(document.body.classList.contains('shufpick-open')||document.body.classList.contains('tvmenu-open'))return;const k=fire||perf||document.body.classList.contains('tier-low')||document.body.classList.contains('tier-lite')?1:(tv?1:2);for(let j=0;j<k;j++){const c=cells[Math.random()*cells.length|0];if(c)set(c)}},perf?(fire?16000:tv?12000:5000):(fire?10000:tv?7000:2200))}
+ if(!document.body.classList.contains('tizen'))mosaicTimer=setInterval(()=>{if($('#home').hidden||document.hidden)return;if(tv&&document.body.classList.contains('genres-mode'))return;if(document.body.classList.contains('shufpick-open')||document.body.classList.contains('tvmenu-open'))return;const k=fire||perf||document.body.classList.contains('tier-low')||document.body.classList.contains('tier-lite')?1:(tv?1:2);for(let j=0;j<k;j++){const c=cells[Math.random()*cells.length|0];if(c)set(c)}},perf?(fire?16000:tv?12000:5000):(fire?10000:tv?7000:2200))}
 let mosT;const mosDeb=()=>{const tvish=document.body.classList.contains('tv')||document.body.classList.contains('firetv')||!!window.FEFCNative;clearTimeout(mosT);mosT=setTimeout(()=>{if(!$('#home').hidden)mosaic()},tvish?450:250)};if(window.ResizeObserver)new ResizeObserver(mosDeb).observe(document.getElementById('hub'));addEventListener('resize',mosDeb);
 let homeHideTimer=null;
 const VIEW_MS=(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion:reduce)').matches)?1:220;
@@ -458,7 +470,8 @@ function sm2(){const l=$('#hmutel');if(l)l.textContent=S.muted?'Sound off':'Soun
    g.innerHTML=S.muted
     ?'<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M16.5 12a4.5 4.5 0 00-1.3-3.15l1.4-1.4A6.4 6.4 0 0118.5 12a6.4 6.4 0 01-1.9 4.55l-1.4-1.4A4.5 4.5 0 0016.5 12zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.9 8.9 0 003.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>'
     :'<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 00-1.3-3.15l1.4-1.4A6.4 6.4 0 0118.5 12a6.4 6.4 0 01-1.9 4.55l-1.4-1.4A4.5 4.5 0 0016.5 12zM14 3.23v2.06a8.9 8.9 0 010 13.42v2.06c3.84-1.1 6.5-4.7 6.5-8.77s-2.66-7.67-6.5-8.77z"/></svg>'}
-  const hm=$('#hmute');if(hm)hm.setAttribute('aria-pressed',S.muted?'true':'false')}
+  const hm=$('#hmute');if(hm)hm.setAttribute('aria-pressed',S.muted?'true':'false');
+  try{if(typeof syncTvBarSound==='function')syncTvBarSound()}catch(e){}}
 let lastFocus=null;document.addEventListener('focusin',e=>{if(!e.target.closest('#hints'))lastFocus=e.target});
 document.addEventListener('click',e=>{const h=e.target.closest('[data-hint]');if(!h)return;const k=h.dataset.hint;
  if(k==='search')return doSearch();if(k==='menu'){S.click&&S.click();openTvMenu();return}if(k==='star'){S.click&&S.click();starFocused();return}if(k==='mute')return doMute();if(k==='home'){S.click&&S.click();return go('#/')}if(k==='back'){if(closeTvMenu())return;return goBack()}
@@ -1310,9 +1323,9 @@ const looksLikeQuestion=q=>/\?$/.test(q)||q.trim().split(/\s+/).length>=3;
 let qt;$('#q').readOnly=true;['focus','click'].forEach(ev=>$('#q').addEventListener(ev,e=>{if(spOpen())return;e.preventDefault();$('#q').blur();openSpot('')}));
 setTimeout(sm2,0);
 /* ---------- TV / D-PAD SPATIAL NAVIGATION ---------- */
-function focSel(){const base='.priv-req,.priv-back,.sortpill,.bigplay,#details .ol-tile,#details .epbtn:not([disabled]),#rfclose,#rfdoc,.hb,.hint-btn,#brand,.mi,#ml-update,.ml-btn,.ml-hist-tog,#q,.ol-tile,#details .pill:not(.lab),#details a,#details .tv-scroll,#ml-sync .mi,.sync-go,#player .pill:not([hidden]),#ptap';return (isTvEnv()||document.body.classList.contains('tv')||document.body.classList.contains('firetv')||!!window.FEFCNative)?base:base+',.tk-i:not(.tk-dup)'}
-function visible(el){const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'}
-function layer(){if(!$('#rfpanel').hidden)return $('#rfpanel');if(!$('#player').hidden)return $('#player');if(!$('#details').hidden)return $('#details');return $('#app')}
+function focSel(){const tv=isTvEnv()||document.body.classList.contains('tv')||document.body.classList.contains('firetv')||!!window.FEFCNative;const base='.priv-req,.priv-back,.sortpill,.bigplay,#details .ol-tile,#details .epbtn:not([disabled]),#rfclose,#rfdoc,.hb,'+(tv?'#tvbar .tvb,#tvsettings .tvs-btn':'.hint-btn')+',#brand,.mi,#ml-update,.ml-btn,.ml-hist-tog,#q,.ol-tile,#details .pill:not(.lab),#details a,#details .tv-scroll,#ml-sync .mi,.sync-go,#player .pill:not([hidden]),#ptap';return tv?base:base+',.tk-i:not(.tk-dup)'}
+function visible(el){if(!el||el.hidden||el.offsetWidth<=0||el.offsetHeight<=0)return false;if(document.body.classList.contains('tizen'))return true;return getComputedStyle(el).visibility!=='hidden'}
+function layer(){const tvs=$('#tvsettings');if(tvs&&!tvs.hidden)return tvs;if(!$('#rfpanel').hidden)return $('#rfpanel');if(!$('#player').hidden)return $('#player');if(!$('#details').hidden)return $('#details');return $('#app')}
 /* 0.8.18: cache rects once per move — avoid layout reads per candidate in the key handler. */
 function move(dir){const t0=(window.__fefcKeyT0=performance.now());const L=layer(),els=[].slice.call(L.querySelectorAll(focSel())).filter(visible),a=document.activeElement;
  if(!a||!L.contains(a)||a===document.body||a===document.documentElement){if(recoverFocus(!$('#home').hidden))return;if(els[0])focusEl(els[0]);return}
@@ -1329,13 +1342,13 @@ let mvRetry=0;
 function tvReveal(m,e){const R=x=>x&&x.getClientRects().length?x.getBoundingClientRect():null,r=e.getBoundingClientRect(),bar=R($('#bar')),hn=R($('#hints')),tk=R($('#ticker')),pad=Math.round(innerHeight*.025);
  let top=Math.max(m.getBoundingClientRect().top,bar?bar.bottom:0)+pad,bot=innerHeight-pad;if(hn)bot=Math.min(bot,hn.top-pad);if(tk)bot=Math.min(bot,tk.top-pad);
  if(r.height>bot-top||r.top<top)m.scrollTop+=r.top-top;else if(r.bottom>bot)m.scrollTop+=r.bottom-bot}
-function focusEl(e){if(!e)return;try{e.focus({preventScroll:true})}catch(err){try{e.focus()}catch(_){}}if(!e.scrollIntoView)return;const m=e.closest&&e.closest('#main');if(m&&m.scrollHeight>m.clientHeight){tvReveal(m,e);try{e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'auto'})}catch(_){}return}try{e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'auto'})}catch(_){}}
+function focusEl(e){if(!e)return;try{e.focus({preventScroll:true})}catch(err){try{e.focus()}catch(_){}}if(!e.scrollIntoView)return;const m=e.closest&&e.closest('#main');if(m&&m.scrollHeight>m.clientHeight){tvReveal(m,e);if(!document.body.classList.contains('tv')){try{e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'auto'})}catch(_){}}return}if(!document.body.classList.contains('tv')){try{e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'auto'})}catch(_){}}}
 let gbT=0;
 function pulseHint(which){/* Fire TV: remote Back must light the Back control, never Home/#brand */
  const map={back:['#hints .hb-back','#menu .mi[data-nav="up"]'],home:['#hints .hb-home','#brand'],select:['#hints .hb-sel'],menu:['#hints .hb-search','#hints .hb-menu']};
  const sels=map[which]||[];sels.forEach(sel=>{document.querySelectorAll(sel).forEach(el=>{el.classList.add('pressed');clearTimeout(el._pulseT);el._pulseT=setTimeout(()=>el.classList.remove('pressed'),280)})})}
-window.__fefcConsumeBack=function(){try{if(closeShufPick&&closeShufPick())return true}catch(e){}try{if(window.__fefcCloseSync&&document.body.classList.contains('sp-open')){window.__fefcCloseSync();return true}var sp=document.getElementById('syncpanel');if(sp&&!sp.hidden&&window.__fefcCloseSync){window.__fefcCloseSync();return true}}catch(e){}try{if(closeTvMenu&&closeTvMenu())return true}catch(e){}try{var am=document.querySelector('.acct-menu');if(am&&!am.hidden){am.hidden=true;return true}}catch(e){}try{if(typeof closeSpot==='function'&&document.body.classList.contains('sp-lock')){closeSpot();return true}}catch(e){}try{if(typeof rfDismiss==='function'&&!$('#rfpanel').hidden){rfDismiss();return true}}catch(e){}return false};
-function goBack(){const nw=Date.now();if(nw-gbT<250)return;gbT=nw;try{pulseHint('back')}catch(e){}if(closeTvMenu()){S.back();return}S.back();if(!$('#rfpanel').hidden)return rfDismiss();if(!$('#player').hidden){const fb=window.__shufPrevHash||parentHash()||'#/';window.__shufPrevHash=null;closedFor=location.hash;closePlayer();return back(fb)}back(parentHash())}
+window.__fefcConsumeBack=function(){try{if(closeShufPick&&closeShufPick())return true}catch(e){}try{if(window.__fefcCloseSync&&document.body.classList.contains('sp-open')){window.__fefcCloseSync();return true}var sp=document.getElementById('syncpanel');if(sp&&!sp.hidden&&window.__fefcCloseSync){window.__fefcCloseSync();return true}}catch(e){}try{if(closeTvSettings&&closeTvSettings())return true}catch(e){}try{if(closeTvMenu&&closeTvMenu())return true}catch(e){}try{var am=document.querySelector('.acct-menu');if(am&&!am.hidden){am.hidden=true;return true}}catch(e){}try{if(typeof closeSpot==='function'&&document.body.classList.contains('sp-lock')){closeSpot();return true}}catch(e){}try{if(typeof rfDismiss==='function'&&!$('#rfpanel').hidden){rfDismiss();return true}}catch(e){}return false};
+function goBack(){const nw=Date.now();if(nw-gbT<250)return;gbT=nw;try{pulseHint('back')}catch(e){}if(closeTvSettings()){S.back();return}if(closeTvMenu()){S.back();return}S.back();if(!$('#rfpanel').hidden)return rfDismiss();if(!$('#player').hidden){const fb=window.__shufPrevHash||parentHash()||'#/';window.__shufPrevHash=null;closedFor=location.hash;closePlayer();return back(fb)}back(parentHash())}
 document.addEventListener('keydown',e=>{const k=e.keyCode,inInput=e.target===$('#q');{const it=document.getElementById('intro');if(it&&(!it.classList.contains('done')||Date.now()-(window.__ie||0)<900))return}
  const dir={37:'left',38:'up',39:'right',40:'down'}[k];
  const shp=$('#shufpick');if(shp&&!shp.hidden){if(k===10009||k===461||k===27||(k===8&&!inInput)||e.key==='GoBack'||e.key==='BrowserBack'){e.preventDefault();closeShufPick();return}return}
@@ -1663,6 +1676,57 @@ function paintTvMenu(){const el=$('#tvmenu');if(!el)return;const id=focusedMedia
   if(star){star.disabled=!id;star.innerHTML=ico(on?ST:SO,id?(on?'Unstar this item':'Star this item'):'Star (select a title first)');star.setAttribute('aria-disabled',id?'false':'true')}
   if(search)search.innerHTML=ico(SE,'Search');
   if(mute)mute.innerHTML=ico(S.muted?SX:SK,(S.muted?'Sound off':'Sound on')+' — tap to toggle')}
+/* ---------- Fire TV / Samsung TV bottom menu bar (#tvbar) & Settings/Update modal ---------- */
+const TVB_IC={
+  home:'<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M12 3L3 10.6h2.4V20h5.2v-5.6h2.8V20h5.2v-9.4H21L12 3z"/></svg>',
+  search:'<svg viewBox="0 0 24 24" focusable="false"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M15.4 15.4L20.5 20.5"/></svg>',
+  sound:'<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 00-1.3-3.15l1.4-1.4A6.4 6.4 0 0118.5 12a6.4 6.4 0 01-1.9 4.55l-1.4-1.4A4.5 4.5 0 0016.5 12zM14 3.23v2.06a8.9 8.9 0 010 13.42v2.06c3.84-1.1 6.5-4.7 6.5-8.77s-2.66-7.67-6.5-8.77z"/></svg>',
+  mute:'<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M16.5 12a4.5 4.5 0 00-1.3-3.15l1.4-1.4A6.4 6.4 0 0118.5 12a6.4 6.4 0 01-1.9 4.55l-1.4-1.4A4.5 4.5 0 0016.5 12zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.9 8.9 0 003.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>',
+  settings:'<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.6-.22l-2.39.96a7.1 7.1 0 00-1.63-.94l-.36-2.54a.5.5 0 00-.5-.42h-3.84a.5.5 0 00-.49.42l-.36 2.54c-.58.23-1.12.54-1.63.94l-2.39-.96a.5.5 0 00-.6.22L2.71 8.84a.5.5 0 00.12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32a.5.5 0 00.6.22l2.39-.96c.5.4 1.05.72 1.63.94l.36 2.54a.5.5 0 00.49.42h3.84a.5.5 0 00.5-.42l.36-2.54c.58-.23 1.13-.54 1.63-.94l2.39.96a.5.5 0 00.6-.22l1.92-3.32a.5.5 0 00-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z"/></svg>',
+  uptodate:'<svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M8 12.4l2.7 2.8 5.5-5.8"/></svg>',
+  update:'<svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 7.5v7.5m0 0l-3.2-3.2M12 15l3.2-3.2"/></svg>'
+};
+let _tvSettingsPrev=null,_tvReleaseInfo=null;
+function syncTvBarSound(){const btn=document.querySelector('#tvbar .tvb-mute');if(!btn)return;const ic=btn.querySelector('.tvb-ic'),lb=btn.querySelector('.tvb-lab');if(ic)ic.innerHTML=S.muted?TVB_IC.mute:TVB_IC.sound;if(lb)lb.textContent=S.muted?'SOUND OFF':'SOUND ON';btn.setAttribute('aria-pressed',S.muted?'true':'false')}
+function paintTvBarUpdate(info){const btn=document.querySelector('#tvbar .tvb-update');if(!btn)return;const ic=btn.querySelector('.tvb-ic'),lb=btn.querySelector('.tvb-lab');if(info&&info.version){if(ic)ic.innerHTML=TVB_IC.uptodate;if(lb)lb.textContent=String(info.version).toUpperCase()}else{if(ic)ic.innerHTML=TVB_IC.uptodate;if(lb)lb.textContent='UP TO DATE'}}
+function initTvBar(){const bar=$('#tvbar');if(!bar||!document.body.classList.contains('tv'))return;bar.hidden=false;
+  const setIc=(sel,svg)=>{const el=bar.querySelector(sel+' .tvb-ic');if(el)el.innerHTML=svg};
+  setIc('.tvb-home',TVB_IC.home);setIc('.tvb-search',TVB_IC.search);setIc('.tvb-settings',TVB_IC.settings);setIc('.tvb-update',TVB_IC.uptodate);
+  syncTvBarSound();
+  const hi=$('#hints');if(hi&&!hi.dataset.tvLegend){hi.dataset.tvLegend='1';hi.innerHTML='<span class="tvl-i"><b>[ OK ]</b> Select</span><span class="tvl-i"><b>[ BACK ]</b> Return</span><span class="tvl-i"><b>[ MENU ]</b> Options</span>';}
+  afterIntro(()=>{fetch('https://fefc-collection.pages.dev/kodi-app/version.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{if(j){_tvReleaseInfo=j;paintTvBarUpdate(j)}}).catch(()=>{})});
+}
+function closeTvSettings(){const el=$('#tvsettings');if(!el||el.hidden)return false;el.hidden=true;el.setAttribute('aria-hidden','true');document.body.classList.remove('tvsettings-open');const p=_tvSettingsPrev;_tvSettingsPrev=null;if(p&&document.contains(p))try{p.focus({preventScroll:true})}catch(e){p.focus()}return true}
+function openTvSettings(mode){let el=$('#tvsettings');
+  if(!el){el=document.createElement('div');el.id='tvsettings';el.setAttribute('role','dialog');el.setAttribute('aria-label','FEFC Settings');
+    el.innerHTML='<div class="tvs-card"><h2 id="tvs-title">FEFC Settings</h2><p id="tvs-desc"></p><div class="tvs-list"><button type="button" class="tvs-btn" data-tvs="sound"></button><button type="button" class="tvs-btn" data-tvs="sync">Sync My List</button><button type="button" class="tvs-btn" data-tvs="update">Check for Updates</button><button type="button" class="tvs-btn" data-tvs="close">Close</button></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click',e=>{const b=e.target.closest('[data-tvs]');if(!b){if(e.target===el)closeTvSettings();return}const a=b.dataset.tvs;S.click&&S.click();
+      if(a==='sound'){doMute();paintTvSettings(mode)}
+      else if(a==='sync'){closeTvSettings();if(window.FEFC && window.FEFC.openSync)window.FEFC.openSync();else go('#/mylist')}
+      else if(a==='update'){paintTvSettings('update')}
+      else closeTvSettings()});
+  }
+  _tvSettingsPrev=document.activeElement;paintTvSettings(mode);el.hidden=false;el.setAttribute('aria-hidden','false');document.body.classList.add('tvsettings-open');
+  const first=el.querySelector(mode==='update'?'[data-tvs="close"]':'[data-tvs="sound"]');if(first)try{first.focus({preventScroll:true})}catch(e){first.focus()}
+}
+function paintTvSettings(mode){const el=$('#tvsettings');if(!el)return;
+  const ver=(_tvReleaseInfo&&_tvReleaseInfo.version)?(_tvReleaseInfo.version+(_tvReleaseInfo.build!=null?' (build '+_tvReleaseInfo.build+')':'')):(($('#home-ver')&&$('#home-ver').textContent)||'FEFC Collection');
+  const title=el.querySelector('#tvs-title'),desc=el.querySelector('#tvs-desc'),sb=el.querySelector('[data-tvs="sound"]');
+  if(title)title.textContent=mode==='update'?'FEFC Updates & Version':'FEFC Settings';
+  if(desc)desc.textContent=mode==='update'
+    ?('Latest release: '+ver+'. Web UI updates automatically. For Samsung TV shell updates, download FEFC.wgt at collection.faneditfanclub.com/samsung.')
+    :('Version: '+ver+(isTizenEnv()?' · Samsung Tizen TV':' · TV Mode'));
+  if(sb)sb.textContent='Sound: '+(S.muted?'Off (Select to turn on)':'On (Select to mute)');
+}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-tvbar]');if(!b)return;const a=b.dataset.tvbar;
+  if(a==='home'){S.click&&S.click();go('#/')}
+  else if(a==='search'){doSearch()}
+  else if(a==='mute'){doMute()}
+  else if(a==='settings'){S.click&&S.click();openTvSettings('settings')}
+  else if(a==='update'){S.click&&S.click();openTvSettings('update')}
+});
+initTvBar();
 if(document.body.classList.contains('tv')&&(/AFT\w|FEFCFireTV|Fire TV/i.test(navigator.userAgent)||window.FEFCNative)){document.body.classList.add('firetv');
  /* Alexa Voice Remote Gen3: Back = left-curving U-turn ↩; Select = solid center in thin D-pad ring; Home glyph = FEFC logo. */
  const BK='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M15.2 7.2h-3.4c-3.1 0-5.6 2.4-5.6 5.4s2.5 5.4 5.6 5.4h6.2"/><path fill="currentColor" d="M15.05 4.55L11.2 7.35l3.85 2.8V4.55z"/></svg>',MN='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3 6h18v2.2H3V6zm0 4.9h18v2.2H3v-2.2zM3 15.8h18V18H3z"/></svg>',SEL='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.85"/><circle cx="12" cy="12" r="4.35" fill="currentColor"/></svg>',HM='<img class="g-ftv-logo" src="assets/fefc-logo-carson.png" alt="" width="24" height="24" decoding="async">';

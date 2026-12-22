@@ -54,7 +54,9 @@
 
   function focusSite() {
     if (!updateBox.hidden || !stage.hidden) return;
+    try { site.removeAttribute('tabindex'); } catch (e) {}
     try { site.focus(); } catch (e) {}
+    try { if (site.contentWindow && site.contentWindow.focus) site.contentWindow.focus(); } catch (e) {}
   }
 
   function registerKeys() {
@@ -77,11 +79,21 @@
     try { list[i].focus(); } catch (e) {}
   }
 
+  function focusUpdateButton() {
+    if (updateBox.hidden) return;
+    try { site.tabIndex = -1; } catch (e) {}
+    try { site.blur(); } catch (e) {}
+    try { window.focus(); } catch (e) {}
+    var first = updateBox.querySelector('button');
+    if (first) try { first.focus(); } catch (e) {}
+  }
+
   function showUpdate(text) {
     updateText.textContent = text;
     updateBox.hidden = false;
-    var first = updateBox.querySelector('button');
-    if (first) try { first.focus(); } catch (e) {}
+    focusUpdateButton();
+    setTimeout(focusUpdateButton, 60);
+    setTimeout(focusUpdateButton, 300);
   }
 
   function hideUpdate() {
@@ -104,10 +116,12 @@
 
   function considerUpdate() {
     if (!introDone || !remote || !localBuild || updateBox.hidden === false) return;
-    var newer = window.FEFCVersion.releaseIsNewer(remote.version, remote.build, localBuild.version, localBuild.build);
-    if (!newer) return;
     var rec = tizenRecord(remote);
-    var label = sameReleaseText(remote);
+    var targetVer = (rec && rec.version) || remote.version;
+    var targetBuild = (rec && rec.build != null) ? rec.build : remote.build;
+    var newer = window.FEFCVersion.releaseIsNewer(targetVer, targetBuild, localBuild.version, localBuild.build);
+    if (!newer) return;
+    var label = sameReleaseText({ version: targetVer, build: targetBuild });
     if (!rec || !rec.url || !allowed(rec.url)) {
       showUpdate('FEFC ' + label + ' is published. The Tizen package is not on the server yet. The install steps are at collection.faneditfanclub.com/samsung.');
       return;
@@ -237,9 +251,18 @@
     var back = k === 10009 || k === 461 || k === 27 || k === 8;
     var ok = k === 13 || k === 23;
     if (!updateBox.hidden) {
-      if (k === 38 || k === 40) { e.preventDefault(); moveFocus(updateBox, k === 38 ? -1 : 1); }
-      else if (back) { e.preventDefault(); hideUpdate(); }
-      else if (ok && document.activeElement && document.activeElement.click) { e.preventDefault(); document.activeElement.click(); }
+      if (k === 37 || k === 38 || k === 39 || k === 40) {
+        e.preventDefault();
+        moveFocus(updateBox, (k === 37 || k === 38) ? -1 : 1);
+      } else if (back) {
+        e.preventDefault();
+        hideUpdate();
+      } else if (ok) {
+        e.preventDefault();
+        var active = document.activeElement;
+        if (active && updateBox.contains(active) && active.click) active.click();
+        else hideUpdate();
+      }
       return;
     }
     if (!stage.hidden) {

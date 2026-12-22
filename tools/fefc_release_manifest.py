@@ -202,7 +202,43 @@ def attach_macos(argv):
     return 0
 
 
+def attach_tizen(argv):
+    def arg(name, default=None):
+        return argv[argv.index(name) + 1] if name in argv else default
+    path = arg('--manifest', 'version.json')
+    wgt = arg('--wgt', 'dist/FEFC.wgt')
+    if not os.path.isfile(wgt):
+        raise SystemExit('Tizen widget not found: %s' % wgt)
+    import re, zipfile
+    import publish_kodi_platforms as pub
+    manifest = json.load(open(path, encoding='utf-8'))
+    before = json.loads(json.dumps(manifest))
+    info = pub.entry(
+        wgt, 'FEFC.wgt',
+        note='Unsigned widget. Sign it with your own Samsung certificate before installing.')
+    out = attach_platform(manifest, 'tizen', info)
+    record = pub.widget_record(wgt)
+    with zipfile.ZipFile(wgt) as zipped:
+        config = zipped.read('config.xml').decode('utf-8')
+    stamped = re.search(r'<widget\b[^>]*\bversion="([^"]+)"', config)
+    widget_ver = stamped.group(1) if stamped else ''
+    label = str(manifest.get('version') or '')
+    errors = pub.tizen_release_errors(
+        (out.get('platforms') or {}).get('tizen'), record,
+        info['sha256'], info['size'], label, widget_ver)
+    if errors:
+        raise SystemExit('Tizen widget does not match this release:\n' + '\n'.join(errors))
+    if not android_fields_unchanged(before, out):
+        raise SystemExit('refusing to change Android version.json fields')
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False)
+    print('platforms.tizen', info['version'], info['build'], info['sha256'])
+    return 0
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] == 'attach-tizen':
+        return attach_tizen(argv)
     if len(argv) >= 2 and argv[1] == 'attach-macos':
         return attach_macos(argv)
     if len(argv) >= 2 and argv[1] == 'write-android':
